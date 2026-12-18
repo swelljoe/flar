@@ -108,6 +108,9 @@ type RunOpts struct {
 	// When false, container storage lives on the sandbox's ephemeral tmpfs
 	// and is discarded on exit.
 	ContainerCache bool
+	// RoBinds lists host directories mounted read-only inside the sandbox at
+	// the same path.
+	RoBinds []string
 }
 
 // containerCacheDir returns the host directory where flar persists container
@@ -1049,6 +1052,11 @@ func RunSandbox(opts RunOpts) (int, error) {
 
 	if len(opts.ExtraArgs) > 0 {
 		agentArgs = append(agentArgs, opts.ExtraArgs...)
+	}
+
+	// Additional read-only binds requested on the command line.
+	for _, dir := range opts.RoBinds {
+		bwrapArgs = append(bwrapArgs, "--ro-bind", dir, dir)
 	}
 
 	bashScript := sandboxAgentScript(opts, absHostFlar, agySecretInSandbox)
