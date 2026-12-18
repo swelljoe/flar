@@ -68,6 +68,7 @@ flar [flags] [path/to/project] [extra agent args/prompts...]
 - `-ask`: Do not skip permissions/approvals (forcing the agent to ask for permission).
 - `-network`: Network mode: `isolated` (default) or `host`.
 - `-allow-port`: Allow a specific local TCP port (e.g. `8080`, `11434`) through the isolated network sandbox. Can be specified multiple times.
+- `-ro-bind`: Mount a host directory read-only inside the sandbox at the same path (e.g. `-ro-bind /path/to/dir`). Can be specified multiple times.
 - `-container-cache`: Persist container images built or pulled by podman inside the sandbox under `~/.cache/flar/containers` (respecting `XDG_CACHE_HOME`). Without it, container storage is ephemeral and discarded on exit. See [Container builds (podman)](#container-builds-podman).
 - `-v`: Enable verbose logging.
 

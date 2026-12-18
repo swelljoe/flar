@@ -17,6 +17,17 @@ type Config struct {
 	ContainerCache bool   `json:"container_cache"`
 }
 
+type stringSlice []string
+
+func (s *stringSlice) String() string {
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *stringSlice) Set(value string) error {
+	*s = append(*s, value)
+	return nil
+}
+
 type intSlice []int
 
 func (i *intSlice) String() string {
@@ -72,6 +83,9 @@ func main() {
 
 	var allowPortsFlag intSlice
 	flag.Var(&allowPortsFlag, "allow-port", "Allow a specific local TCP port through the network sandbox (can specify multiple)")
+
+	var roBindsFlag stringSlice
+	flag.Var(&roBindsFlag, "ro-bind", "Mount a host directory read-only inside the sandbox at the same path (can specify multiple)")
 
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: flar [flags] [path/to/project] [extra agent args/prompts...]\n\n")
@@ -173,6 +187,9 @@ func main() {
 		if len(allowPorts) > 0 {
 			fmt.Printf("Allowed Local Ports: %v\n", allowPorts)
 		}
+		if len(roBindsFlag) > 0 {
+			fmt.Printf("Read-only Binds: %v\n", roBindsFlag)
+		}
 		if containerCache {
 			cacheDir := "~/.cache/flar/containers"
 			if home, err := os.UserHomeDir(); err == nil {
@@ -237,6 +254,7 @@ func main() {
 		Verbose:        *verboseFlag,
 		ExtraArgs:      agentArgs,
 		ContainerCache: containerCache,
+		RoBinds:        roBindsFlag,
 	})
 
 	// 7. Tear down host-side state before exiting: the os.Exit calls below
