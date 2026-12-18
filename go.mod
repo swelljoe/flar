@@ -1,4 +1,4 @@
-module swelljoe/flar
+module github.com/swelljoe/flar
 
 go 1.25.0
 

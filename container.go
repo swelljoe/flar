@@ -28,6 +28,7 @@ const (
 	AgentPool     Agent = "pool"
 	AgentQwen     Agent = "qwen"
 	AgentMimo     Agent = "mimo"
+	AgentCrush    Agent = "crush"
 )
 
 // commonEnvVars is the set of non-secret host environment variables that flar
@@ -64,6 +65,7 @@ var agentEnvVars = map[Agent][]string{
 	AgentPool:     {"POOLSIDE_API_KEY", "POOLSIDE_API_URL"},
 	AgentQwen:     {"DASHSCOPE_API_KEY", "BAILIAN_CODING_PLAN_API_KEY", "BAILIAN_TOKEN_PLAN_API_KEY"},
 	AgentMimo:     {"XIAOMI_API_KEY"},
+	AgentCrush:    {"ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GEMINI_API_KEY", "KIMI_API_KEY", "OPENAI_API_KEY", "OPENCODE_API_KEY", "XIAOMI_API_KEY"},
 }
 
 // envVarsForAgent returns the host environment variables forwarded into the
@@ -533,6 +535,8 @@ func RunSandbox(opts RunOpts) (int, error) {
 		agentCmd = "qwen"
 	case AgentMimo:
 		agentCmd = "mimo"
+	case AgentCrush:
+		agentCmd = "crush"
 	default:
 		return 0, fmt.Errorf("unknown or unsupported agent: %s", opts.Agent)
 	}
@@ -887,6 +891,23 @@ func RunSandbox(opts RunOpts) (int, error) {
 					bwrapArgs = append(bwrapArgs, "--bind", hostProjMem, hostProjMem)
 				}
 			}
+
+		case AgentCrush:
+			// crush's config dir (~/.config/crush/) holds user settings; the
+			// temp copy was prepared by PrepareConfigDir.
+			crushCfgPath := filepath.Join(opts.TempConfig, "crush-config")
+			if _, err := os.Stat(crushCfgPath); err == nil {
+				cfgDir := crushConfigDir(hostHome)
+				bwrapArgs = append(bwrapArgs, "--dir", filepath.Dir(cfgDir))
+				bwrapArgs = append(bwrapArgs, "--bind", crushCfgPath, cfgDir)
+			}
+
+			crushData := crushDataDir(hostHome)
+			bwrapArgs = append(bwrapArgs, "--dir", filepath.Dir(crushData))
+			lemmaDir := filepath.Join(hostHome, ".lemma")
+			if _, err := os.Stat(lemmaDir); err == nil {
+				bwrapArgs = append(bwrapArgs, "--bind", lemmaDir, lemmaDir)
+			}
 		}
 
 		// Git config
@@ -913,7 +934,7 @@ func RunSandbox(opts RunOpts) (int, error) {
 	flarDir := filepath.Dir(absHostFlar)
 	var flarDirs []string
 	currFlar := "/"
-	for _, part := range strings.Split(flarDir, "/") {
+	for part := range strings.SplitSeq(flarDir, "/") {
 		if part == "" {
 			continue
 		}
@@ -930,7 +951,7 @@ func RunSandbox(opts RunOpts) (int, error) {
 		agentDir := filepath.Dir(hostAgentPath)
 		var dirs []string
 		curr := "/"
-		for _, part := range strings.Split(agentDir, "/") {
+		for part := range strings.SplitSeq(agentDir, "/") {
 			if part == "" {
 				continue
 			}
@@ -1061,9 +1082,21 @@ func RunSandbox(opts RunOpts) (int, error) {
 	// the sandbox closed.
 	bwrapArgs = append(bwrapArgs, "--seccomp", "4")
 
+	bash := "/bin/bash"
+	if _, err := os.Stat("/nix"); err == nil { // Nix
+		bash, _ = exec.LookPath("bash")
+		for _, dn := range []string{"/nix", "/etc/static", "/etc/profiles", "/run/current-system/sw"} {
+			bwrapArgs = append(bwrapArgs, "--ro-bind-try", dn, dn)
+		}
+		dn := "/etc/profiles/per-user/" + os.Getenv("LOGNAME")
+		if fi, err := os.Stat(dn); err == nil {
+			bwrapArgs = append(bwrapArgs, "--symlink", dn, fi.Name())
+		}
+	}
+
 	// The COMMAND and its args must stay on the real command line. bwrap only
 	// consumes options from an --args fd; the trailing command is read from argv.
-	commandArgs := []string{"/bin/bash", "-c", bashScript, "flar" /* dummy $0 */}
+	commandArgs := []string{bash, "-c", bashScript, "flar" /* dummy $0 */}
 	commandArgs = append(commandArgs, agentArgs...)
 
 	if opts.Verbose {

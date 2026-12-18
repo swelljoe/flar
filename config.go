@@ -26,192 +26,205 @@ func PrepareConfigDir(agent Agent, absProjectDir string) (string, error) {
 
 	// Create a .gitconfig file copy if it exists on the host
 	hostGitConfig := filepath.Join(home, ".gitconfig")
-	if _, err := os.Stat(hostGitConfig); err == nil {
-		destGitConfig := filepath.Join(tempDir, ".gitconfig")
-		if err := CopyFile(hostGitConfig, destGitConfig); err != nil {
-			os.RemoveAll(tempDir)
-			return "", err
-		}
-	}
-
-	// Copy agent-specific files
-	switch agent {
-	case AgentClaude:
-		srcClaude := filepath.Join(home, ".claude")
-		if _, err := os.Stat(srcClaude); err == nil {
-			destClaude := filepath.Join(tempDir, ".claude")
-			if err := copyClaudeConfig(srcClaude, destClaude, absProjectDir); err != nil {
-				os.RemoveAll(tempDir)
-				return "", err
-			}
-		}
-		// ~/.claude.json holds onboarding state and the OAuth account; without it
-		// Claude treats the sandbox as a fresh install and forces re-login. It also
-		// carries a per-project map of prompt history and state for every project
-		// ever opened, so copy it with that map filtered to the current project.
-		srcClaudeJSON := filepath.Join(home, ".claude.json")
-		if _, err := os.Stat(srcClaudeJSON); err == nil {
-			destClaudeJSON := filepath.Join(tempDir, ".claude.json")
-			if err := copyClaudeJSON(srcClaudeJSON, destClaudeJSON, absProjectDir); err != nil {
-				os.RemoveAll(tempDir)
-				return "", err
+	if err := func() error {
+		if _, err := os.Stat(hostGitConfig); err == nil {
+			destGitConfig := filepath.Join(tempDir, ".gitconfig")
+			if err := CopyFile(hostGitConfig, destGitConfig); err != nil {
+				return err
 			}
 		}
 
-	case AgentCodex:
-		srcCodex := filepath.Join(home, ".codex")
-		if _, err := os.Stat(srcCodex); err == nil {
-			destCodex := filepath.Join(tempDir, ".codex")
-			// Conversation state and flar's shadow homes are supplied at run
-			// time by prepareCodexStore. Copying either here would expose other
-			// projects' sessions to the sandbox.
-			if err := CopyDirExcept(srcCodex, destCodex, codexSkipCopy); err != nil {
-				os.RemoveAll(tempDir)
-				return "", err
+		// Copy agent-specific files
+		switch agent {
+		case AgentClaude:
+			srcClaude := filepath.Join(home, ".claude")
+			if _, err := os.Stat(srcClaude); err == nil {
+				destClaude := filepath.Join(tempDir, ".claude")
+				if err := copyClaudeConfig(srcClaude, destClaude, absProjectDir); err != nil {
+					return err
+				}
 			}
-		}
+			// ~/.claude.json holds onboarding state and the OAuth account; without it
+			// Claude treats the sandbox as a fresh install and forces re-login. It also
+			// carries a per-project map of prompt history and state for every project
+			// ever opened, so copy it with that map filtered to the current project.
+			srcClaudeJSON := filepath.Join(home, ".claude.json")
+			if _, err := os.Stat(srcClaudeJSON); err == nil {
+				destClaudeJSON := filepath.Join(tempDir, ".claude.json")
+				if err := copyClaudeJSON(srcClaudeJSON, destClaudeJSON, absProjectDir); err != nil {
+					return err
+				}
+			}
 
-	case AgentAgy:
-		srcAgy := filepath.Join(home, ".gemini")
-		if _, err := os.Stat(srcAgy); err == nil {
-			destAgy := filepath.Join(tempDir, ".gemini")
-			// Skip the conversation data and flar's per-workspace stores: the
-			// current workspace's conversations are supplied at run time by a
-			// scoped store bind (see prepareAgyStore), and copying the rest would
-			// pull every other project's conversation history into the sandbox.
-			if err := CopyDirExcept(srcAgy, destAgy, agySkipCopy); err != nil {
-				os.RemoveAll(tempDir)
-				return "", err
+		case AgentCodex:
+			srcCodex := filepath.Join(home, ".codex")
+			if _, err := os.Stat(srcCodex); err == nil {
+				destCodex := filepath.Join(tempDir, ".codex")
+				// Conversation state and flar's shadow homes are supplied at run
+				// time by prepareCodexStore. Copying either here would expose other
+				// projects' sessions to the sandbox.
+				if err := CopyDirExcept(srcCodex, destCodex, codexSkipCopy); err != nil {
+					return err
+				}
 			}
-		}
-		// agy keeps its OAuth token in the OS keyring (Secret Service), not a
-		// file. Extract just that one secret so the sandbox can serve it via a
-		// private Secret Service without exposing the whole keyring.
-		if token, err := extractAgyToken(); err == nil && token != "" {
-			dest := filepath.Join(tempDir, agySecretFile)
-			_ = os.WriteFile(dest, []byte(token), 0o600)
-		}
 
-	case AgentCopilot:
-		srcCopilot := filepath.Join(home, ".copilot")
-		if _, err := os.Stat(srcCopilot); err == nil {
-			destCopilot := filepath.Join(tempDir, ".copilot")
-			// Copilot keeps resumable sessions in a global SQLite store plus
-			// per-session directories. Those are supplied at run time by a
-			// project-scoped shadow home, so copying them here would leak other
-			// projects' sessions into the sandbox.
-			if err := CopyDirExcept(srcCopilot, destCopilot, copilotSkipCopy); err != nil {
-				os.RemoveAll(tempDir)
-				return "", err
+		case AgentAgy:
+			srcAgy := filepath.Join(home, ".gemini")
+			if _, err := os.Stat(srcAgy); err == nil {
+				destAgy := filepath.Join(tempDir, ".gemini")
+				// Skip the conversation data and flar's per-workspace stores: the
+				// current workspace's conversations are supplied at run time by a
+				// scoped store bind (see prepareAgyStore), and copying the rest would
+				// pull every other project's conversation history into the sandbox.
+				if err := CopyDirExcept(srcAgy, destAgy, agySkipCopy); err != nil {
+					return err
+				}
 			}
-		}
-		srcGh := filepath.Join(home, ".config", "gh")
-		if _, err := os.Stat(srcGh); err == nil {
-			destGh := filepath.Join(tempDir, "gh")
-			if err := CopyDir(srcGh, destGh); err != nil {
-				os.RemoveAll(tempDir)
-				return "", err
+			// agy keeps its OAuth token in the OS keyring (Secret Service), not a
+			// file. Extract just that one secret so the sandbox can serve it via a
+			// private Secret Service without exposing the whole keyring.
+			if token, err := extractAgyToken(); err == nil && token != "" {
+				dest := filepath.Join(tempDir, agySecretFile)
+				_ = os.WriteFile(dest, []byte(token), 0o600)
 			}
-		}
 
-	case AgentReasonix:
-		srcReasonix := filepath.Join(home, ".reasonix")
-		if _, err := os.Stat(srcReasonix); err == nil {
-			destReasonix := filepath.Join(tempDir, ".reasonix")
-			// Reasonix sessions are already project-scoped on disk
-			// (~/.reasonix/projects/<slug>/), so flar copies only the global
-			// config and secrets, then live-binds the current project's
-			// directory at run time — the same pattern used for Claude.
-			// projects/ and sessions/ are deliberately skipped: the current
-			// project's sessions are live-bound from the host, and copying them
-			// here would expose every other project's session history.
-			if err := CopyDirExcept(srcReasonix, destReasonix, reasonixSkipCopy); err != nil {
-				os.RemoveAll(tempDir)
-				return "", err
+		case AgentCopilot:
+			srcCopilot := filepath.Join(home, ".copilot")
+			if _, err := os.Stat(srcCopilot); err == nil {
+				destCopilot := filepath.Join(tempDir, ".copilot")
+				// Copilot keeps resumable sessions in a global SQLite store plus
+				// per-session directories. Those are supplied at run time by a
+				// project-scoped shadow home, so copying them here would leak other
+				// projects' sessions into the sandbox.
+				if err := CopyDirExcept(srcCopilot, destCopilot, copilotSkipCopy); err != nil {
+					return err
+				}
 			}
-		}
+			srcGh := filepath.Join(home, ".config", "gh")
+			if _, err := os.Stat(srcGh); err == nil {
+				destGh := filepath.Join(tempDir, "gh")
+				if err := CopyDir(srcGh, destGh); err != nil {
+					return err
+				}
+			}
 
-	case AgentKimi:
-		srcKimi := filepath.Join(home, ".kimi-code")
-		if _, err := os.Stat(srcKimi); err == nil {
-			destKimi := filepath.Join(tempDir, ".kimi-code")
-			// Kimi's session state is global on disk and mixes every project,
-			// so it is supplied at run time by a project-scoped shadow home
-			// (see prepareKimiStore); copying it here would leak other
-			// projects' history. Its live OAuth dirs are skipped too and
-			// bound from the host at run time so flar never persists a stale
-			// credential snapshot. bin/ (the kimi executable itself) and
-			// updates/ are skipped as well: the real binary is bind-mounted
-			// read-only at run time.
-			if err := CopyDirExcept(srcKimi, destKimi, kimiSkipCopy); err != nil {
-				os.RemoveAll(tempDir)
-				return "", err
+		case AgentReasonix:
+			srcReasonix := filepath.Join(home, ".reasonix")
+			if _, err := os.Stat(srcReasonix); err == nil {
+				destReasonix := filepath.Join(tempDir, ".reasonix")
+				// Reasonix sessions are already project-scoped on disk
+				// (~/.reasonix/projects/<slug>/), so flar copies only the global
+				// config and secrets, then live-binds the current project's
+				// directory at run time — the same pattern used for Claude.
+				// projects/ and sessions/ are deliberately skipped: the current
+				// project's sessions are live-bound from the host, and copying them
+				// here would expose every other project's session history.
+				if err := CopyDirExcept(srcReasonix, destReasonix, reasonixSkipCopy); err != nil {
+					return err
+				}
 			}
-		}
 
-	case AgentPool:
-		srcPool := poolConfigDir(home)
-		if _, err := os.Stat(srcPool); err == nil {
-			destPool := filepath.Join(tempDir, "poolside")
-			// Pool keeps config (credentials, settings, skills) under
-			// ~/.config/poolside and state (sessions, trajectories,
-			// per-project prompt history/logs) under ~/.local/state/poolside.
-			// Only the config is copied here; the state is forked per-project
-			// at run time by preparePoolStore so other projects' sessions and
-			// trajectories never enter the sandbox.
-			if err := CopyDir(srcPool, destPool); err != nil {
-				os.RemoveAll(tempDir)
-				return "", err
+		case AgentKimi:
+			srcKimi := filepath.Join(home, ".kimi-code")
+			if _, err := os.Stat(srcKimi); err == nil {
+				destKimi := filepath.Join(tempDir, ".kimi-code")
+				// Kimi's session state is global on disk and mixes every project,
+				// so it is supplied at run time by a project-scoped shadow home
+				// (see prepareKimiStore); copying it here would leak other
+				// projects' history. Its live OAuth dirs are skipped too and
+				// bound from the host at run time so flar never persists a stale
+				// credential snapshot. bin/ (the kimi executable itself) and
+				// updates/ are skipped as well: the real binary is bind-mounted
+				// read-only at run time.
+				if err := CopyDirExcept(srcKimi, destKimi, kimiSkipCopy); err != nil {
+					return err
+				}
 			}
-		}
 
-	case AgentQwen:
-		srcQwen := filepath.Join(home, ".qwen")
-		if _, err := os.Stat(srcQwen); err == nil {
-			destQwen := filepath.Join(tempDir, ".qwen")
-			// Qwen already scopes sessions per-project on disk
-			// (~/.qwen/projects/<slug>/), so flar copies only the global
-			// config and secrets, then live-binds the current project's
-			// directory at run time — the same pattern used for Claude and
-			// Reasonix. projects/, tmp/, and usage/ are deliberately skipped:
-			// the current project's sessions are live-bound from the host,
-			// and copying them here would expose every other project's
-			// session history.
-			if err := CopyDirExcept(srcQwen, destQwen, qwenSkipCopy); err != nil {
-				os.RemoveAll(tempDir)
-				return "", err
+		case AgentPool:
+			srcPool := poolConfigDir(home)
+			if _, err := os.Stat(srcPool); err == nil {
+				destPool := filepath.Join(tempDir, "poolside")
+				// Pool keeps config (credentials, settings, skills) under
+				// ~/.config/poolside and state (sessions, trajectories,
+				// per-project prompt history/logs) under ~/.local/state/poolside.
+				// Only the config is copied here; the state is forked per-project
+				// at run time by preparePoolStore so other projects' sessions and
+				// trajectories never enter the sandbox.
+				if err := CopyDir(srcPool, destPool); err != nil {
+					return err
+				}
 			}
-		}
 
-	case AgentMimo:
-		// mimo's user config lives in ~/.config/mimocode/ (or
-		// $XDG_CONFIG_HOME/mimocode/). Copy it excluding installation
-		// scaffolding (node_modules, package.json).
-		srcMimoCfg := mimoConfigDir(home)
-		if _, err := os.Stat(srcMimoCfg); err == nil {
-			destMimoCfg := filepath.Join(tempDir, "mimocode-config")
-			if err := CopyDirExcept(srcMimoCfg, destMimoCfg, mimoConfigSkipCopy); err != nil {
-				os.RemoveAll(tempDir)
-				return "", err
+		case AgentQwen:
+			srcQwen := filepath.Join(home, ".qwen")
+			if _, err := os.Stat(srcQwen); err == nil {
+				destQwen := filepath.Join(tempDir, ".qwen")
+				// Qwen already scopes sessions per-project on disk
+				// (~/.qwen/projects/<slug>/), so flar copies only the global
+				// config and secrets, then live-binds the current project's
+				// directory at run time — the same pattern used for Claude and
+				// Reasonix. projects/, tmp/, and usage/ are deliberately skipped:
+				// the current project's sessions are live-bound from the host,
+				// and copying them here would expose every other project's
+				// session history.
+				if err := CopyDirExcept(srcQwen, destQwen, qwenSkipCopy); err != nil {
+					return err
+				}
 			}
-		}
 
-		// mimo's data directory (~/.local/share/mimocode/) contains the global
-		// SQLite database, auth credentials, and other data. The database mixes
-		// every project's sessions and is replaced at run time by a per-project
-		// shadow store (see prepareMimoStore). Memory, logs, and snapshots are
-		// also skipped: memory is live-bound per project, and logs/snapshots
-		// mix all projects. Only auth.json, installation_id, mimo-key-name,
-		// trusted-workspaces.json, builtin_skills/, compose/, and storage/ are
-		// copied.
-		srcMimoData := mimoDataDir(home)
-		if _, err := os.Stat(srcMimoData); err == nil {
-			destMimoData := filepath.Join(tempDir, "mimocode-data")
-			if err := CopyDirExcept(srcMimoData, destMimoData, mimoSkipCopy); err != nil {
-				os.RemoveAll(tempDir)
-				return "", err
+		case AgentMimo:
+			// mimo's user config lives in ~/.config/mimocode/ (or
+			// $XDG_CONFIG_HOME/mimocode/). Copy it excluding installation
+			// scaffolding (node_modules, package.json).
+			srcMimoCfg := mimoConfigDir(home)
+			if _, err := os.Stat(srcMimoCfg); err == nil {
+				destMimoCfg := filepath.Join(tempDir, "mimocode-config")
+				if err := CopyDirExcept(srcMimoCfg, destMimoCfg, mimoConfigSkipCopy); err != nil {
+					return err
+				}
 			}
+
+			// mimo's data directory (~/.local/share/mimocode/) contains the global
+			// SQLite database, auth credentials, and other data. The database mixes
+			// every project's sessions and is replaced at run time by a per-project
+			// shadow store (see prepareMimoStore). Memory, logs, and snapshots are
+			// also skipped: memory is live-bound per project, and logs/snapshots
+			// mix all projects. Only auth.json, installation_id, mimo-key-name,
+			// trusted-workspaces.json, builtin_skills/, compose/, and storage/ are
+			// copied.
+			srcMimoData := mimoDataDir(home)
+			if _, err := os.Stat(srcMimoData); err == nil {
+				destMimoData := filepath.Join(tempDir, "mimocode-data")
+				if err := CopyDirExcept(srcMimoData, destMimoData, mimoSkipCopy); err != nil {
+					return err
+				}
+			}
+
+		case AgentCrush:
+			// crush's user config lives in ~/.config/crush/ (or
+			// $XDG_CONFIG_HOME/crush/).
+			srcCrushCfg := crushConfigDir(home)
+			if _, err := os.Stat(srcCrushCfg); err == nil {
+				destCrushCfg := filepath.Join(tempDir, "crush-config")
+				if err := CopyDirExcept(srcCrushCfg, destCrushCfg, crushConfigSkipCopy); err != nil {
+					return err
+				}
+			}
+
+			srcCrushData := crushDataDir(home)
+			if _, err := os.Stat(srcCrushData); err == nil {
+				destCrushData := filepath.Join(tempDir, "crush-data")
+				if err := CopyDirExcept(srcCrushData, destCrushData, crushSkipCopy); err != nil {
+					return err
+				}
+			}
+
 		}
+		return nil
+	}(); err != nil {
+		os.RemoveAll(tempDir)
+		return "", err
 	}
 
 	return tempDir, nil
